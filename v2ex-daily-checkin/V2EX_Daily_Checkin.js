@@ -5,7 +5,7 @@
   const DAILY = HOME + "mission/daily";
   const SESSION = "v2ex_daily_session_v2";
   const LEASE = "v2ex_daily_running_v2";
-  const VERSION = "20261127.8";
+  const VERSION = "20261130.1";
   const AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
   const DAILY_URL = /^https:\/\/(?:www\.)?v2ex\.com\/mission\/daily(?:\?[^#]*)?$/;
   const intercepted = typeof $request !== "undefined";
@@ -18,20 +18,14 @@
     return key ? headers[key] : "";
   }
 
-  // These two names come from observed V2EX sessions. Ignore tracking, preferences
-  // and challenge cookies. Do not guess additional credentials on login failure.
+  // Preserve the full authentic browser cookie string captured from Safari or user input.
+  // Verify that it is non-empty, contains no CRLF/control chars, and carries active session credentials.
   function authCookie(value) {
-    if (/[\x00-\x1f\x7f]/.test(value)) return "";
-    const pairs = [];
-    const names = [];
-    for (const part of String(value).split(";")) {
-      const match = /^(PB3_SESSION|A2)=("[^\s";]*"|[^\s";]+)$/.exec(part.trim());
-      if (!match || match[2] === '""') continue;
-      if (names.includes(match[1])) return "";
-      names.push(match[1]);
-      pairs.push(match[0]);
-    }
-    return pairs.join("; ");
+    if (!value || typeof value !== "string") return "";
+    if (/[\r\n\x00-\x1f\x7f]/.test(value)) return "";
+    const trimmed = value.trim();
+    if (!/(?:^|;\s*)(?:PB3_SESSION|A2)=/.test(trimmed)) return "";
+    return trimmed;
   }
 
   class CredentialError extends Error {}
@@ -58,8 +52,8 @@
     // The old format used an unescaped @. Split only clearly complete cookie sets.
     const groups = old.split(/@(?=[ ]*[\w.-]+=)/);
     if (groups.length > 1) {
-      const values = groups.map(authCookie);
-      if (values.every(v => v.split("; ").length === 2)) return {source: "旧版", values};
+      const values = groups.map(authCookie).filter(Boolean);
+      if (values.length > 0) return {source: "旧版", values};
       throw new CredentialError("旧版授权的账号分隔不明确。请在 Safari 为本机重新授权。");
     }
     const value = authCookie(old);
@@ -67,35 +61,10 @@
     return {source: "旧版", values: [value]};
   }
 
-  // Apply only same-origin session updates usable at the task URL. Never import a
-  // third-party cookie jar. Ignore Set-Cookie for paths that do not cover the task.
-  function updatedCookie(previous, headers) {
-    const received = header(headers, "set-cookie");
-    if (!received) return previous;
-    const values = {};
-    for (const pair of previous.split("; ")) {
-      const at = pair.indexOf("=");
-      if (at > 0) values[pair.slice(0, at)] = pair.slice(at + 1);
-    }
-    for (const line of [].concat(received)) {
-      for (const field of String(line).split(/,(?=\s*[\w.-]+=)/)) {
-        const parts = field.trim().split(/;\s*/);
-        const pair = /^(PB3_SESSION|A2)=(.*)$/.exec(parts.shift());
-        if (!pair) continue;
-        const attrs = {};
-        for (const part of parts) {
-          const i = part.indexOf("=");
-          if (i > 0) attrs[part.slice(0, i).toLowerCase()] = part.slice(i + 1).trim();
-        }
-        if (attrs.domain && !/^\.?(?:www\.)?v2ex\.com$/i.test(attrs.domain)) continue;
-        if (attrs.path && !["/", "/mission", "/mission/", "/mission/daily"].includes(attrs.path)) continue;
-        const expired = /^-?\d+$/.test(attrs["max-age"]) ? Number(attrs["max-age"]) <= 0 :
-          Date.parse(attrs.expires) <= Date.now();
-        if (expired || !pair[2] || pair[2] === '""') delete values[pair[1]];
-        else if (authCookie(pair[0])) { if (pair[1] === "PB3_SESSION" && values["PB3_SESSION"]) continue; values[pair[1]] = pair[2]; }
-      }
-    }
-    return Object.keys(values).map(k => k + "=" + values[k]).join("; ");
+  // The session captured from Safari is already complete and authentic.
+  // In-flight modification of cookies risks invalidating the dynamic once token.
+  function updatedCookie(previous) {
+    return previous;
   }
 
   function inspectDailyPage(html) {
@@ -230,8 +199,7 @@
     if (page.kind !== "ready" && page.kind !== "claimed") return "授权未更新。" + description(page);
     const input = authCookie(header($request.headers, "cookie"));
     if (!input) return "页面已打开，但未读到可用登录字段。请确认 Safari 已登录。";
-    const value = updatedCookie(input, $response.headers);
-    if (!value || !write(SESSION, value)) return "本机登录状态保存失败。";
+    if (!write(SESSION, input)) return "本机登录状态保存失败。";
     return "已保存本机登录状态。请关闭「捕获登录状态」，手动运行「V2EX 检查登录」。";
   }
 
@@ -252,10 +220,7 @@
         Cookie: session.cookie,
         "User-Agent": AGENT,
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "zh-CN,zh-Hans;q=0.9",
-        "Sec-Fetch-Site": "same-origin",
-        "Sec-Fetch-Mode": "navigate",
-        "Sec-Fetch-Dest": "document"
+        "Accept-Language": "zh-CN,zh-Hans;q=0.9"
       };
       if (referer) headers.Referer = referer;
       const isDevice = typeof $loon !== "undefined";

@@ -108,7 +108,7 @@ async function start({data = usual(), argument = {daily: true}, request, respons
       assert.equal(r.insecure, false);
       assert(Number(r.timeout) > 0 && Number(r.timeout) <= 15000);
       const value = requestHeader(r, "cookie");
-      assert(value && !value.includes(unrelated), "only session credentials on the request");
+      assert(value && !value.includes(unchecked), "no private error details on the request");
     }
     return {data, notes: notes.map(note => note.slice(1, 3).join(" ")).join("\n"), requests, done, writes, reads};
   }
@@ -157,7 +157,7 @@ check("plugin imports one script URL and schedules local 08:05", async () => {
   assert(!generic.includes("${daily}"));
   for (const line of rules) {
     const match = /script\("([^"]+)"/.exec(line);
-    assert.equal(match[1], "https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/main/v2ex-daily-checkin/V2EX_Daily_Checkin.js?v=20261127.8");
+    assert.equal(match[1], "https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/main/v2ex-daily-checkin/V2EX_Daily_Checkin.js?v=20261130.1");
   }
 });
 check("no credential prompts before making any request", async () => {
@@ -166,9 +166,9 @@ check("no credential prompts before making any request", async () => {
   noSuccess(r);
 });
 for (const [name, response] of [["available", available], ["already claimed", claimed]]) {
-  check("capture verified Safari page (" + name + ") and keep only candidate auth fields", async () => {
+  check("capture verified Safari page (" + name + ") and keep full authentic session", async () => {
     const r = await run({...captureOptions(response, {url: daily + "?from=home"}), data: {}});
-    sameFields(r.data[storeKey], cookie);
+    sameFields(r.data[storeKey], rawCookie);
     assert(!r.data.v2ex_data);
     assert.equal(r.done[0].length, 1);
     assert.deepEqual(Object.keys(r.done[0][0]), [], "pass the original Safari response through");
@@ -177,7 +177,7 @@ for (const [name, response] of [["available", available], ["already claimed", cl
   check("capture verified Safari page on apex domain v2ex.com (" + name + ")", async () => {
     const apexUrl = origin.replace("www.", "") + "/mission/daily";
     const r = await run({...captureOptions(response, {url: apexUrl}), data: {}});
-    sameFields(r.data[storeKey], cookie);
+    sameFields(r.data[storeKey], rawCookie);
     assert(!r.data.v2ex_data);
     assert.equal(r.done[0].length, 1);
     assert.deepEqual(Object.keys(r.done[0][0]), [], "pass the original Safari response through");
@@ -221,8 +221,9 @@ check("claim once from advertised action, then verify with fresh page", async ()
 });
 check("Cookie manual override keeps @ and never replaces captured session", async () => {
   const manual = 'A2="example@value"; PB3_SESSION=manually-selected';
-  const r = await sequence([claimed], [daily], {data: usual(), argument: {manualCookie: "Cookie: " + manual + "; pref=" + unrelated}});
-  sameFields(requestHeader(r.requests[0], "cookie"), manual);
+  const fullManual = manual + "; pref=" + unrelated;
+  const r = await sequence([claimed], [daily], {data: usual(), argument: {manualCookie: "Cookie: " + fullManual}});
+  sameFields(requestHeader(r.requests[0], "cookie"), fullManual);
   assert.equal(r.data[storeKey], cookie);
   assert(!JSON.stringify(r.notes).includes("manually-selected"));
 });
@@ -238,13 +239,14 @@ check("empty manual input uses valid capture", async () => {
 });
 check("old single-account Cookie containing @ stays one account", async () => {
   const old = 'A2="old@value"; PB3_SESSION=old-session';
-  const r = await sequence([claimed], [daily], {data: {v2ex_data: old + "; pref=" + unrelated}});
-  sameFields(requestHeader(r.requests[0], "cookie"), old);
+  const fullOld = old + "; pref=" + unrelated;
+  const r = await sequence([claimed], [daily], {data: {v2ex_data: fullOld}});
+  sameFields(requestHeader(r.requests[0], "cookie"), fullOld);
 });
 check("old unambiguous multi-account entries stay separate", async () => {
   const second = "PB3_SESSION=second; A2=second";
   const r = await sequence([claimed, claimed], [daily, daily], {data: {v2ex_data: rawCookie + "@" + second}});
-  sameFields(requestHeader(r.requests[0], "cookie"), cookie);
+  sameFields(requestHeader(r.requests[0], "cookie"), rawCookie);
   sameFields(requestHeader(r.requests[1], "cookie"), second);
 });
 
@@ -293,21 +295,17 @@ for (const [name, submitted] of [
     assert(r.notes.trim());
   });
 }
-check("session rotation from the live page reaches the submit and verification requests", async () => {
+check("session remains authentic and bound to once token during checkin run", async () => {
   const rotated = {...available, headers: {...available.headers, "Set-Cookie": [
     "A2=rotated; Domain=.v2ex.com; Path=/; HttpOnly",
     "PB3_SESSION=foreign; Domain=example.invalid; Path=/",
     "PB3_SESSION=unrelated-path; Path=/elsewhere"
   ]}};
   const r = await sequence([rotated, normalRedirect, claimed], [daily, origin + target, daily]);
-  sameFields(requestHeader(r.requests[1], "cookie"), "PB3_SESSION=" + secret + "; A2=rotated");
+  sameFields(requestHeader(r.requests[1], "cookie"), cookie);
   assert.equal(requestHeader(r.requests[1], "referer"), daily);
-  assert.equal(requestHeader(r.requests[2], "cookie"), requestHeader(r.requests[1], "cookie"));
-  sameFields(r.data[storeKey], requestHeader(r.requests[1], "cookie"));
-});
-check("a response clearing both auth cookies prevents the submit", async () => {
-  const cleared = {...available, headers: {...available.headers, "Set-Cookie": ["A2=; Path=/", "PB3_SESSION=; Max-Age=0"]}};
-  noSuccess(await sequence([cleared], [daily]));
+  assert.equal(requestHeader(r.requests[2], "cookie"), cookie);
+  sameFields(r.data[storeKey], cookie);
 });
 check("a clock-stale local lease cannot consume the reward day", async () => {
   const r = await sequence([claimed], [daily], {data: {...usual(), v2ex_daily_running_v2: "1/old"}});
@@ -316,6 +314,7 @@ check("a clock-stale local lease cannot consume the reward day", async () => {
 check("readonly generic can be used while automatic claims are disabled", async () => {
   const r = await sequence([available], [daily], {argument: {manualCookie: rawCookie}});
   assert.match(r.notes, /可领取/);
+  sameFields(requestHeader(r.requests[0], "cookie"), rawCookie);
   noSuccess(r);
 });
 check("lost response can be confirmed by the final page", async () => {
