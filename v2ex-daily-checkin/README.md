@@ -7,7 +7,7 @@
 此版本使用 Loon 3.5.1（Build 983）起支持的脚本语法。
 
 - **首次安装** — 用 iPhone 打开[在 Loon 中安装](https://www.nsloon.com/openloon/import?plugin=https%3A%2F%2Fraw.githubusercontent.com%2FQinSisuo%2Fproxy-finance-assets%2Fmain%2Fv2ex-daily-checkin%2FV2EX_Daily_Checkin.plugin)。也可以在 Loon 的「插件」中添加远程插件，长按复制[插件订阅地址](https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/main/v2ex-daily-checkin/V2EX_Daily_Checkin.plugin)。
-- **已有本插件** — 进入「V2EX 每日登录奖励」详情，点右上角更新。确认能在插件的脚本列表看到「V2EX 检查登录」，以及结尾为 `V2EX_Daily_Checkin.js?v=20261130.1` 的脚本地址。保留一份启用的 V2EX 定时任务即可。
+- **已有本插件** — 进入「V2EX 每日登录奖励」详情，点右上角更新。确认能在插件的脚本列表看到「V2EX 检查登录」，以及结尾为 `V2EX_Daily_Checkin.js?v=2.0.0` 的脚本地址。保留一份启用的 V2EX 定时任务即可。
 - 本插件的配置引用同仓库的 JavaScript 文件，由 Loon 下载。官方脚本规则接受文件路径或远程 URL，没有文档化的内嵌 JS 正文写法。手机上只需要安装上面的插件。[Loon 插件格式](https://nsloon.app/docs/Plugin/) · [脚本路径与定时规则](https://nsloon.app/docs/Script/script_v2/) · [导入链接格式](https://nsloon.app/docs/Scheme/)
 
 ## 用 Safari 授权
@@ -21,7 +21,7 @@
 
 「手动 Cookie」供手上已有本人凭据的用户使用。填入单行值后，插件优先使用手动输入。想切回自动捕获时，先**清空手动值**，否则刚捕获的凭据不会成为本次使用的来源。手动值保存在插件设置里，请勿分享或同步含该值的配置、备份或截图。
 
-自动捕获仅在任务页返回 HTTP 200、HTML 可识别为已领或提供合法领取动作时保存。脚本只取 `PB3_SESSION` 与 `A2` 这两个候选字段；这来自本项目以前的观察，V2EX 没有公开承诺登录所需的最小 Cookie 集。旧版记录也先过滤再使用。新版不删除其他脚本可能仍在使用的旧存储键。能明确区分的旧多账号记录可以沿用，若旧数据无法可靠拆分，请在此设备重新授权。脚本不会在通知、控制台或 GitHub 中输出 Cookie、整页 HTML 或一次性参数。
+自动捕获仅在任务页返回 HTTP 200、HTML 可识别为已领或提供合法领取动作时保存。新版保存完整会话，而不是只取两个候选字段。升级不会补全旧记录。新版不删除其他脚本可能仍在使用的旧存储键。能明确区分的旧多账号记录可以沿用，若旧数据无法可靠拆分，请在此设备重新授权。脚本不会在通知、控制台或 GitHub 中输出 Cookie、整页 HTML 或一次性参数。
 
 ## 第一次测试与每天运行
 
@@ -74,3 +74,7 @@
 | 真实登录领取、到账与 iPhone Loon | 本版待验收。需要在本人已登录的设备上检查远程导入、响应捕获、手动运行、后台定时和实际到账。此前版本的成功记录不能替代本版验收。 |
 
 开发检查可在仓库根目录运行 `node --check v2ex-daily-checkin/V2EX_Daily_Checkin.js` 和 `node v2ex-daily-checkin/test.js`。iPhone 上只需更新插件。[插件配置](V2EX_Daily_Checkin.plugin) · [运行脚本](V2EX_Daily_Checkin.js) · [离线测试](test.js) · [Loon 脚本 API](https://nsloon.app/docs/Script/script_api/)
+
+## v2.0.0 实机验证基线
+
+沿用 v20261130.1 的签到逻辑。参考 [MyCheckIn.plugin](https://gist.github.com/hughshen/3225051bf7eee12d7f5bb71fead2e688) 的会话处理：保留完整会话、精简请求头、同一次操作不改写会话。旧版曾裁剪字段，升级不会恢复已经丢弃的数据；具体拒绝原因未经单变量验证。实测同一版本重新自动授权后，只读检查通过、提交和复查均为 claimed，当日奖励流水确认到账。HTTP 200 和连续登录天数不能单独证明到账。
