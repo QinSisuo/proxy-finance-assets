@@ -1,267 +1,153 @@
-/******************************
-脚本功能：中国移动 自动签到领奖
-Version  : v1.2.1-compat
-更新时间：2026-05-31
-作者：Curtinp118
-兼容修订：QinSisuo，2026-10-25，仅修正重复签到分类；保留原请求流程。
-上游：https://github.com/curtinp118/Scripthub/blob/main/scripts/cmcc/cmcc.js
-Platform : Quantumult X / Loon / Surge
+// Loon dual-account candidate, based on Curtinp118 cmcc.js.
+(function () {
+  "use strict";
+  const VERSION = "2.0.0-beta.1";
+  const HOST = "wx.10086.cn";
+  const BASE = "https://" + HOST + "/qwhdhub/api/mark/mark31";
+  const REFERER = "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000109876";
+  const AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148/wkwebview leadeon/12.0.6/CMCCIT";
+  const KEYS = {A: "CMCC_Cookie", B: "CMCC_Cookie_B_v2"};
+  const LOCK = "CMCC_Run_Until_v2";
+  const args = typeof $argument === "object" && $argument || {};
+  const note = (slot, title, body) => $notification.post("中国移动" + (slot ? " · " + slot : ""), title, body);
+  const read = key => $persistentStore.read(key) || "";
 
-使用说明：
-访问中国移动签到页面保存 Cookie，定时任务自动签到领奖。
-
-[rewrite_local]
-^https?://wx\.10086\.cn/qwhdhub/ url script-request-header https://raw.githubusercontent.com/curtinp118/Scripthub/main/scripts/cmcc/cmcc.js
-
-[task_local]
-35 8 * * * https://raw.githubusercontent.com/curtinp118/Scripthub/main/scripts/cmcc/cmcc.js, tag=中国移动签到, enabled=true
-
-[MITM]
-hostname = %APPEND% wx.10086.cn
-*******************************/
-
-// ========== 三端适配层 ==========
-var isQX = typeof $task !== "undefined";
-var isLoon = typeof $loon !== "undefined";
-var isSurge = typeof $httpClient !== "undefined" && !isLoon;
-
-var $http = {
-  fetch: function (opts) {
-    if (isQX) return $task.fetch(opts);
-    return new Promise(function (resolve, reject) {
-      var method = (opts.method || "GET").toUpperCase();
-      var handler = function (err, resp, data) {
-        if (err) reject(err);
-        else resolve({ statusCode: resp.statusCode, headers: resp.headers, body: data });
-      };
-      if (method === "POST") $httpClient.post(opts, handler);
-      else $httpClient.get(opts, handler);
-    });
+  function token(cookie) {
+    if (typeof cookie !== "string" || /[\x00-\x1f\x7f]/.test(cookie)) return "";
+    const matches = [...cookie.matchAll(/(?:^|; *)QWHD_SESSION_TOKEN=([^; ]+)(?= *;| *$)/g)];
+    return matches.length === 1 && matches[0][1] !== '""' ? matches[0][1] : "";
   }
-};
 
-var $store = {
-  read: function (key) { return isQX ? $prefs.valueForKey(key) : $persistentStore.read(key); },
-  write: function (val, key) { return isQX ? $prefs.setValueForKey(val, key) : $persistentStore.write(val, key); }
-};
-
-var notifyFn = isQX
-  ? function (t, s, b) { $notify(t, s, b); }
-  : function (t, s, b) { $notification.post(t, s, b); };
-
-// ========== Logger 模块 ==========
-var Logger = {
-  scriptStart: function (name, version, platform, requestType) {
-    var now = new Date();
-    var pad = function (n) { return String(n).padStart(2, "0"); };
-    var time = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()) + " " + pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
-    console.log("🚀 Script Start");
-    console.log("Time     : " + time);
-    console.log("Version  : " + version + " | " + platform + " | " + requestType);
-    console.log("Platform : " + platform);
-    console.log("------------------------------------");
-  },
-
-  envCheck: function (cookieValid, tokenStatus) {
-    console.log("📂 Environment");
-    console.log("- Cookie : " + (cookieValid ? "Valid" : "Invalid"));
-    console.log("- Token  : " + tokenStatus);
-    console.log("------------------------------------");
-  },
-
-  accountHeader: function (index, domain) {
-    console.log("👤 Account | " + domain);
-  },
-
-  field: function (label, value) {
-    var padding = "              ";
-    var key = (label + padding).substring(0, 14);
-    console.log(key + ": " + value);
-  },
-
-  status: function (icon, text) { this.field("Status", icon + " " + text); },
-  points: function (val) { this.field("Points", val); },
-  action: function (val) { this.field("Action", val); },
-  message: function (val) { this.field("Message", val); },
-
-  separator: function () { console.log("------------------------------------"); },
-
-  summary: function (total, success, duplicate, failed, result) {
-    console.log("📊 Summary");
-    console.log("Total      : " + total);
-    console.log("Success    : " + success);
-    console.log("Duplicate  : " + duplicate);
-    console.log("Failed     : " + failed);
-    console.log("🎯 Result  : " + result);
-    console.log("End");
-  }
-};
-
-// ========== 工具函数 ==========
-var SCRIPT_NAME = "CMCC";
-var SCRIPT_VERSION = "v1.2.1-compat";
-var COOKIE_KEY = "CMCC_Cookie";
-var HOST = "wx.10086.cn";
-var BASE_URL = "https://wx.10086.cn/qwhdhub/api/mark/mark31";
-var REFERER = "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000109876";
-var USER_AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148/wkwebview leadeon/12.0.6/CMCCIT";
-var isGetHeader = typeof $request !== "undefined";
-
-function safeJsonParse(str) {
-  try { return JSON.parse(str); } catch (_) { return null; }
-}
-
-function getPlatform() {
-  if (isQX) return "Quantumult X";
-  if (isLoon) return "Loon";
-  if (isSurge) return "Surge";
-  return "Unknown";
-}
-
-function getDateString() {
-  var d = new Date();
-  var pad = function (n) { return String(n).padStart(2, "0"); };
-  return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate());
-}
-
-function getStoredCookie() {
-  try {
-    var cookie = $store.read(COOKIE_KEY);
-    return cookie ? String(cookie).trim() : "";
-  } catch (e) { return ""; }
-}
-
-function saveCookie(cookie) {
-  try {
-    if (!cookie || !cookie.includes("QWHD_SESSION_TOKEN")) return false;
-    var oldCookie = getStoredCookie();
-    if (oldCookie !== cookie) {
-      $store.write(cookie, COOKIE_KEY);
-      return true;
+  function capture() {
+    if (!/^https:\/\/wx\.10086\.cn\/qwhdhub\/(?![^?#]*\/(?:domark|taskAward)(?:[/?#]|$))/.test($request.url || "")) return;
+    const slot = typeof args.captureSlot === "string" ? args.captureSlot.trim().toUpperCase() : "";
+    if (slot !== "A" && slot !== "B") return;
+    const headers = $request.headers || {};
+    const key = Object.keys(headers).find(k => k.toLowerCase() === "cookie");
+    const cookie = headers[key];
+    const id = token(cookie);
+    if (!id) return;
+    if (id === token(read(KEYS[slot === "A" ? "B" : "A"]))) {
+      note(slot, "未保存", "这份登录状态已在另一槽，请确认 App 已切到目标号码。");
+      return;
     }
-    return false;
-  } catch (e) { return false; }
-}
-
-function fetchUrl(url, options) {
-  var opts = {
-    url: url,
-    method: (options && options.method) || "GET",
-    headers: (options && options.headers) || {}
-  };
-  if (options && options.body) opts.body = options.body;
-  return $http.fetch(opts).then(function (resp) { return resp.body || ""; });
-}
-
-function makeHeaders(cookie) {
-  return {
-    Host: HOST, Accept: "*/*", "Content-Type": "application/json;charset=UTF-8",
-    Origin: "https://" + HOST, Referer: REFERER, "login-check": "1",
-    "x-requested-with": "XMLHttpRequest", "User-Agent": USER_AGENT, Cookie: cookie
-  };
-}
-
-// ========== 主流程 ==========
-if (isGetHeader) {
-  Logger.scriptStart(SCRIPT_NAME, SCRIPT_VERSION, getPlatform(), "Manual");
-
-  var allHeaders = $request.headers || {};
-  var cookie = allHeaders.Cookie || allHeaders.cookie || "";
-
-  if (!cookie) {
-    Logger.status("⚠️", "Cookie 未获取到");
-    notifyFn("中国移动", "⚠️ 抓包失败", "未获取到 Cookie");
-  } else {
-    var saved = saveCookie(cookie);
-    Logger.status("✅", saved ? "Cookie 已更新" : "Cookie 未变化");
-    if (saved) notifyFn("中国移动", "✅ Cookie 已更新", "后续将用于自动签到领奖");
+    if (cookie.trim() === read(KEYS[slot])) return;
+    if ($persistentStore.write(cookie.trim(), KEYS[slot])) {
+      note(slot, "✅ 登录状态已保存", "请关闭捕获，再切换号码。");
+    } else {
+      note(slot, "保存失败", "Loon 未能写入本机存储。");
+    }
   }
-  $done({});
-} else {
-  Logger.scriptStart(SCRIPT_NAME, SCRIPT_VERSION, getPlatform(), "Cron");
 
-  var storedCookie = getStoredCookie();
-  if (!storedCookie) {
-    Logger.envCheck(false, "Missing");
-    Logger.status("⚠️", "无 Cookie");
-    notifyFn("中国移动", "⚠️ 无 Cookie", "请先打开移动 App 签到页面");
-    $done();
-  } else {
-    Logger.envCheck(true, "Found");
-    Logger.accountHeader(null, HOST);
-
-    var headers = makeHeaders(storedCookie);
-    var today = getDateString();
-    Logger.action("签到: " + today);
-
-    fetchUrl(BASE_URL + "/domark", {
-      method: "POST", headers: headers, body: JSON.stringify({ date: today })
-    }).then(function (signInResp) {
-      var signInData = safeJsonParse(signInResp);
-      if (!signInData) {
-        Logger.status("❌", "响应解析错误");
-        Logger.summary(1, 0, 0, 1, "响应解析错误");
-        notifyFn("中国移动", "❌ 签到失败", "响应解析错误");
-        $done();
-        return;
-      }
-
-      // Match only the server message observed in the user's iPhone result.
-      var signMessage = signInData.msg || signInData.code || "";
-      if (typeof signMessage === "string" && /^今日已签到过[，,]无法再次签到[。！!]?$/.test(signMessage.trim())) {
-        Logger.status("ℹ️", "今日已签到，正常跳过");
-        Logger.summary(1, 0, 1, 0, "今日已签到，正常跳过");
-        notifyFn("中国移动", "ℹ️ 今日已签到", "服务器确认今天已签到，本次跳过。流量到账及剩余奖励尚未检查。");
-        $done();
-        return;
-      }
-
-      if (!signInData.success && signInData.code !== "SUCCESS") {
-        Logger.status("❌", signInData.msg || signInData.code);
-        Logger.summary(1, 0, 0, 1, signInData.msg || "签到失败");
-        notifyFn("中国移动", "❌ 签到失败", signInData.msg || signInData.code || "未知错误");
-        $done();
-        return;
-      }
-
-      var awards = (signInData.data && signInData.data.taskAwardChance) || [];
-
-      if (awards.length > 0) {
-        var awardId = awards[0].id;
-        Logger.action("领取奖励 ID: " + awardId);
-
-        fetchUrl(BASE_URL + "/taskAward/" + awardId, {
-          method: "POST", headers: headers, body: "{}"
-        }).then(function (awardResp) {
-          var awardData = safeJsonParse(awardResp);
-          if (awardData && awardData.success) {
-            var prize = (awardData.data && awardData.data.prizeName) || "奖励已领取";
-            Logger.status("✅", "签到+领奖成功");
-            Logger.points(prize);
-            Logger.separator();
-            Logger.summary(1, 1, 0, 0, "签到+领奖成功");
-            notifyFn("中国移动", "✅ 签到+领奖成功", prize);
-          } else {
-            Logger.status("✅", "签到成功，领奖失败");
-            Logger.separator();
-            Logger.summary(1, 1, 0, 0, "签到成功");
-            notifyFn("中国移动", "✅ 签到成功", "领奖失败");
+  function post(path, cookie, body) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timeout")), 18000);
+      try {
+        $httpClient.post({
+          url: BASE + path, body,
+          headers: {
+            Host: HOST, Accept: "*/*", "Content-Type": "application/json;charset=UTF-8",
+            Origin: "https://" + HOST, Referer: REFERER, "login-check": "1",
+            "x-requested-with": "XMLHttpRequest", "User-Agent": AGENT, Cookie: cookie
           }
-          $done();
+        }, (err, resp, data) => {
+          clearTimeout(timer);
+          try {
+            const status = Number(resp && (resp.status ?? resp.statusCode));
+            if (err || !Number.isInteger(status) || status < 200 || status >= 300) throw new Error("http");
+            const value = JSON.parse(data);
+            if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("json");
+            resolve(value);
+          } catch (e) { reject(e); }
         });
-      } else {
-        Logger.status("✅", "签到成功");
-        Logger.action("无可领取奖励");
-        Logger.separator();
-        Logger.summary(1, 1, 0, 0, "签到成功");
-        notifyFn("中国移动", "✅ 签到成功", signInData.msg || "已签到");
-        $done();
+      } catch (e) {
+        clearTimeout(timer);
+        reject(e);
       }
-    }).catch(function (e) {
-      Logger.status("❌", "网络错误");
-      Logger.summary(1, 0, 0, 1, "网络错误");
-      notifyFn("中国移动", "❌ 网络错误", "请检查网络连接");
-      $done();
     });
   }
-}
+
+  async function runSlot(slot, cookie, date) {
+    let sign;
+    try {
+      sign = await post("/domark", cookie, JSON.stringify({date}));
+    } catch (_) {
+      note(slot, "⚠️ 签到结果未确认", "网络、超时或响应异常；未重试，请回 App 查签到状态。");
+      return;
+    }
+    if (typeof sign.msg === "string" && /^今日已签到过[，,]无法再次签到[。！!]?$/.test(sign.msg.trim())) {
+      note(slot, "今日已签到", "本次跳过；未检查剩余奖品或流量到账。");
+      return;
+    }
+    if (sign.success !== true && !(sign.success == null && sign.code === "SUCCESS")) {
+      const login = sign.code === "LOGIN_EXPIRED" || (typeof sign.msg === "string" && /需要去登录|登录已?失效|登录已?过期/.test(sign.msg));
+      note(slot, "❌ 签到未成功", login ? "请重新授权该槽。" : "活动未确认签到，请在 App 核对登录状态和活动资格。");
+      return;
+    }
+    const awards = sign.data && sign.data.taskAwardChance;
+    if (awards == null || (Array.isArray(awards) && !awards.length)) {
+      note(slot, "✅ 签到成功", "本次未返回可领取奖励。");
+      return;
+    }
+    const id = Array.isArray(awards) && awards[0] && awards[0].id;
+    if ((typeof id !== "string" && typeof id !== "number") || !/^[A-Za-z0-9_-]+$/.test(String(id))) {
+      note(slot, "✅ 签到成功", "奖品标识异常，未领取，请回 App 核对。");
+      return;
+    }
+    try {
+      const award = await post("/taskAward/" + id, cookie, "{}");
+      if (award.success !== true) {
+        note(slot, "✅ 签到成功 · 领奖未成功", "请回 App 查看奖品。");
+        return;
+      }
+      const prize = award.data && award.data.prizeName;
+      const label = typeof prize === "string" && /^[\p{L}\p{N} +·（）()._-]{1,40}$/u.test(prize) &&
+        !/\d{7,}/.test(prize) && !prize.includes(token(cookie)) ? prize + "；" : "";
+      note(slot, "✅ 签到+领奖成功", label + "请在 App 核对奖品和到账。");
+    } catch (_) {
+      note(slot, "✅ 签到成功 · 领奖结果未确认", "未重试，请先回 App 查看奖品。");
+    }
+  }
+
+  async function run() {
+    // Require an explicit capture-off argument so a misconfigured task fails closed.
+    if (args.capture !== false && args.capture !== "false") {
+      note("", "未运行签到", "请先关闭「捕获登录状态」，并确认已正确加载插件。");
+      return;
+    }
+    const now = new Date();
+    if (Number(read(LOCK)) > now.getTime()) {
+      note("", "已有任务在运行", "请勿同时手动和定时运行。");
+      return;
+    }
+    if (!$persistentStore.write(String(now.getTime() + 120000), LOCK)) {
+      note("", "未运行签到", "Loon 未能写入本机运行标记。");
+      return;
+    }
+    try {
+      const a = read(KEYS.A);
+      const b = read(KEYS.B);
+      const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, "0")).join("");
+      if (token(a)) await runSlot("A", a, date);
+      else note("A", "未授权", "请捕获 A 槽的登录状态。");
+      if (!token(b)) return;
+      if (token(a) === token(b)) {
+        note("B", "跳过重复会话", "两个槽的会话相同，请重新授权 B。");
+        return;
+      }
+      await runSlot("B", b, date);
+    } finally {
+      $persistentStore.write("", LOCK);
+    }
+  }
+
+  console.log("CMCC " + VERSION);
+  if (typeof $request !== "undefined") {
+    try { capture(); }
+    catch (_) { note("", "授权保存异常", "请检查 Loon 本机存储。"); }
+    finally { $done({}); }
+  } else {
+    run().catch(() => note("", "运行异常", "请检查 Loon 并回 App 核对签到状态。"))
+      .finally(() => $done());
+  }
+})();

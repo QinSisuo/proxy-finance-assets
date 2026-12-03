@@ -1,85 +1,173 @@
-/* Compatibility simulation only: no network and no user credentials. */
-const fs = require("fs");
-const vm = require("vm");
-const assert = require("assert");
+/* Offline Loon VM tests. No credentials or real operator requests. */
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
 const source = fs.readFileSync(__dirname + "/ChinaMobile_Checkin.js", "utf8");
-const plugin = fs.readFileSync(__dirname + "/ChinaMobile_Checkin.plugin", "utf8");
-const scriptURL = "https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/main/china-mobile-checkin/ChinaMobile_Checkin.js?v=1.2.1";
-assert.equal(plugin.split("script-path=" + scriptURL).length - 1, 2);
-assert.match(plugin, /daily=switch, false, true/);
-assert.match(plugin, /schedule=input, "35 8 \* \* \*"/);
-assert.match(plugin, /hostname=wx\.10086\.cn\s*$/);
-const mockCookie = "QWHD_SESSION_TOKEN=simulation-only";
-async function run(options, code = source) {
-  const data = Object.assign({}, options.data || {});
-  const queue = (options.responses || []).slice();
-  const requests = [], notes = [], logs = [];
-  let done = 0, resolveDone;
-  const completed = new Promise(resolve => {resolveDone = resolve;});
-  function request(options, callback) {
-    requests.push(options);
-    assert.match(options.url, /^https:\/\/wx\.10086\.cn\/qwhdhub\/api\/mark\/mark31\/(domark|taskAward\/[A-Za-z0-9_-]+)$/);
-    const result = queue.shift();
-    assert(result, "Unexpected request");
-    callback(null, {status: 200, headers: {}}, JSON.stringify(result));
-  }
-  const context = {
-    $loon: {},
-    console: {log: (...args) => logs.push(args.join(" "))},
-    $persistentStore: {read: key => data[key], write: (value, key) => {data[key] = value; return true;}},
-    $httpClient: {get: request, post: request},
-    $notification: {post: (...args) => notes.push(args.join(" "))},
-    $done: () => {done++; resolveDone();}
-  };
-  if (options.request) context.$request = options.request;
-  vm.runInNewContext(code, context);
-  await completed;
-  assert.equal(done, 1);
-  assert(!logs.join(" ").includes("simulation-only"));
-  assert(!notes.join(" ").includes("simulation-only"));
-  return {data, requests, notes, logs};
+const plug = fs.readFileSync(__dirname + "/ChinaMobile_Checkin.plugin", "utf8");
+assert.match(plug, /^capture=switch,false,/m);
+assert.match(plug, /^daily=switch,false,/m);
+assert.match(plug, /^hostname=wx\.10086\.cn$/m);
+for (const line of plug.split("\n").filter(l => l.includes(" then script("))) {
+  assert.match(line, /\/china-mobile-checkin-v2\/china-mobile-checkin\/ChinaMobile_Checkin\.js\?v=2\.0\.0-beta\.1/);
 }
-(async function () {
-  const missing = await run({});
-  assert.equal(missing.requests.length, 0);
-  assert(missing.notes.join(" ").includes("无 Cookie"));
-  const captured = await run({request: {headers: {Cookie: mockCookie}}});
-  assert.equal(captured.data.CMCC_Cookie, mockCookie);
-  assert.equal(captured.requests.length, 0);
-  const noPrize = await run({data: captured.data, responses: [{success: true, data: {taskAwardChance: []}}]});
-  assert.equal(noPrize.requests.length, 1);
-  const prize = await run({data: captured.data, responses: [
-    {success: true, data: {taskAwardChance: [{id: "mock-prize"}]}},
-    {success: true, data: {prizeName: "模拟流量券（不代表到账）"}}
-  ]});
-  assert.equal(prize.requests.length, 2);
-  assert(prize.notes.join(" ").includes("模拟流量券"));
-  const expired = await run({data: captured.data, responses: [{success: false, code: "LOGIN_EXPIRED", msg: "模拟登录失效"}]});
-  assert.equal(expired.requests.length, 1);
-  assert(expired.notes.join(" ").includes("模拟登录失效"));
-  const failedPrize = await run({data: captured.data, responses: [
-    {success: true, data: {taskAwardChance: [{id: "mock-prize"}]}}, {success: false}
-  ]});
-  assert(failedPrize.notes.join(" ").includes("领奖失败"));
-  const duplicate = await run({data: captured.data, responses: [{success: false, msg: "今日已签到过，无法再次签到"}]});
-  assert.equal(duplicate.requests.length, 1);
-  assert(duplicate.notes.join(" ").includes("今日已签到"));
-  assert(!duplicate.notes.join(" ").includes("签到失败"));
-  assert(duplicate.logs.some(line => /^Duplicate\s*:\s*1$/.test(line)));
-  assert(duplicate.logs.some(line => /^Failed\s*:\s*0$/.test(line)));
-  assert(!duplicate.logs.some(line => /^Success\s*:\s*1$/.test(line)));
-  const vague = await run({data: captured.data, responses: [{success: false, msg: "未知签到状态"}]});
-  assert(vague.notes.join(" ").includes("签到失败"));
-  assert.equal(vague.requests.length, 1);
-  // Optionally compare actual request options against the downloaded upstream.
-  if (process.argv[2]) {
-    const original = fs.readFileSync(process.argv[2], "utf8");
-    const baseline = await run({data: captured.data, responses: [
-      {success: true, data: {taskAwardChance: [{id: "mock-prize"}]}},
-      {success: true, data: {prizeName: "模拟流量券（不代表到账）"}}
-    ]}, original);
-    assert.equal(JSON.stringify(prize.requests), JSON.stringify(baseline.requests));
-    console.log("Request options match upstream for sign-in and reward collection");
+assert.equal(plug.split(" then script(").length - 1, 3);
+assert.match(plug, /\{\$\{captureSlot\}\}\) with enable=\$\{capture\}/);
+assert.match(plug, /^cron \$\{schedule\}.*\{\$\{capture\}\}\) with enable=\$\{daily\}/m);
+
+const A = "CMCC_Cookie", B = "CMCC_Cookie_B_v2", LOCK = "CMCC_Run_Until_v2";
+const a = "QWHD_SESSION_TOKEN=fake-secret-a; extra=same";
+const b = "QWHD_SESSION_TOKEN=fake-secret-b; extra=same";
+const app = "https://wx.10086.cn/qwhdhub/qwhdmark/example";
+const duplicates = {success: false, msg: "今日已签到过，无法再次签到"};
+const signed = {success: true, data: {taskAwardChance: []}};
+const canClaim = id => ({success: true, data: {taskAwardChance: [{id}, {id: "ignored"}]}});
+const claimed = prizeName => ({success: true, data: {prizeName}});
+function req(Cookie, url = app) { return {url, headers: {Cookie}}; }
+
+async function run({initial, argument = {capture: false}, request, responses = [], failWrite} = {}) {
+  const data = {...initial}, calls = [], notes = [], logs = [];
+  let count = 0, unexpected = 0, finish;
+  const completed = new Promise(resolve => { finish = resolve; });
+  const context = {
+    $argument: argument,
+    $persistentStore: {
+      read: key => data[key],
+      write: (value, key) => {
+        if (key === failWrite) return false;
+        data[key] = value;
+        return true;
+      }
+    },
+    $notification: {post: (...args) => notes.push(args.join(" "))},
+    $httpClient: {post: (options, callback) => {
+      calls.push(options);
+      const result = responses[calls.length - 1];
+      if (result === undefined) { unexpected++; callback("unexpected"); return; }
+      if (result === "timeout") return;
+      if (result === "network") { callback("fake-secret-a"); return; }
+      if (result.raw !== undefined) { callback(null, {status: result.status || 200}, result.raw); return; }
+      callback(null, {status: 200}, JSON.stringify(result));
+    }},
+    console: {log: line => logs.push(line)},
+    setTimeout: fn => setImmediate(fn),
+    clearTimeout: clearImmediate,
+    $done: () => { count++; finish(); }
+  };
+  if (request) context.$request = request;
+  vm.runInNewContext(source, context);
+  let watchdog;
+  try {
+    await Promise.race([completed, new Promise((_, reject) => {
+      watchdog = setTimeout(() => reject(new Error("VM did not call $done")), 500);
+    })]);
+  } finally { clearTimeout(watchdog); }
+  assert.equal(count, 1);
+  assert.equal(unexpected, 0);
+  assert.equal(calls.length, responses.length);
+  for (const call of calls) {
+    assert.match(call.url, /^https:\/\/wx\.10086\.cn\/qwhdhub\/api\/mark\/mark31\/(?:domark|taskAward\/[\w-]+)$/);
+    if (call.url.endsWith("/domark")) assert.match(JSON.parse(call.body).date, /^\d{8}$/);
+    else assert.equal(call.body, "{}");
   }
-  console.log("CMCC: static checks and 8 simulated executions passed; duplicate screenshot reproduced");
-})().catch(error => {console.error(error); process.exitCode = 1;});
+  assert.doesNotMatch(notes.concat(logs).join("\n"), /fake-secret|QWHD_SESSION_TOKEN/);
+  return {data, calls, text: notes.join("\n")};
+}
+
+const tests = {
+  "reuse v1 session in A without B": async () => {
+    const r = await run({initial: {[A]: a}, responses: [signed]});
+    assert.equal(r.calls[0].headers.Cookie, a);
+    assert.match(r.text, /· A.*签到成功/);
+    assert.doesNotMatch(r.text, /· B/);
+    assert.equal(r.data[A], a);
+  },
+  "capture B without overwriting A": async () => {
+    const r = await run({initial: {[A]: a}, request: req(b), argument: {captureSlot: "B"}});
+    assert.equal(r.data[A], a); assert.equal(r.data[B], b);
+    assert.match(r.text, /· B.*登录状态已保存/);
+  },
+  "capture A without overwriting B": async () => {
+    const r = await run({initial: {[B]: b}, request: req(a), argument: {captureSlot: "A"}});
+    assert.equal(r.data[A], a); assert.equal(r.data[B], b);
+  },
+  "skip no target, unsafe headers and mutation traffic": async () => {
+    for (const [slot, request] of [
+      ["off", req(b)], ["B", req("other=QWHD_SESSION_TOKEN=bad")], ["B", req(b + "\r\n")],
+      ["B", req(b + "; QWHD_SESSION_TOKEN=duplicate")],
+      ["B", req(b, "https://wx.10086.cn/qwhdhub/api/mark/mark31/taskAward/abc")],
+      ["B", req(b, "https://wx.10086.cn/qwhdhub/api/mark/mark31/domark")]
+    ]) {
+      const r = await run({request, argument: {captureSlot: slot}});
+      assert.equal(r.data[B], undefined); assert.equal(r.text, "");
+    }
+  },
+  "duplicate token refuses B capture even with changed other cookies": async () => {
+    const r = await run({initial: {[A]: a, [B]: b}, request: req(a.replace("same", "new")), argument: {captureSlot: "B"}});
+    assert.equal(r.data[B], b); assert.match(r.text, /已在另一槽/);
+  },
+  "failed storage does not announce save": async () => {
+    const r = await run({request: req(b), argument: {captureSlot: "B"}, failWrite: B});
+    assert.equal(r.data[B], undefined); assert.match(r.text, /保存失败/);
+  },
+  "both account-specific claims are sequential": async () => {
+    const r = await run({initial: {[A]: a, [B]: b}, responses: [canClaim("forA"), claimed("4签1GB日包"), canClaim("forB"), claimed("500MB")]});
+    assert.deepEqual(r.calls.map(c => [c.url.split("/").at(-1), c.headers.Cookie]),
+      [["domark", a], ["forA", a], ["domark", b], ["forB", b]]);
+    assert.match(r.text, /· A.*4签1GB日包[\s\S]*· B.*500MB/);
+    assert.equal(r.data[LOCK], "");
+  },
+  "A expiry or duplicate does not affect B": async () => {
+    for (const first of [{success: false, msg: "需要去登录"}, duplicates]) {
+      const r = await run({initial: {[A]: a, [B]: b}, responses: [first, signed]});
+      assert.match(r.text, /· A.*(?:重新授权|今日已签到)/);
+      assert.match(r.text, /· B.*签到成功/);
+      assert.equal(r.calls[1].headers.Cookie, b);
+    }
+  },
+  "A claim transport failure does not affect B or retry": async () => {
+    for (const result of ["timeout", "network", {status: 500, raw: '{"success":true}'}]) {
+      const r = await run({initial: {[A]: a, [B]: b}, responses: [canClaim("forA"), result, signed]});
+      assert.match(r.text, /· A.*领奖结果未确认[\s\S]*· B.*签到成功/);
+    }
+  },
+  "A HTTP sign failure and malformed sign do not claim": async () => {
+    for (const result of [{status: 401, raw: '{"success":true}'}, {raw: "[]"}, {raw: "non-json"}]) {
+      const r = await run({initial: {[A]: a, [B]: b}, responses: [result, signed]});
+      assert.match(r.text, /· A.*签到结果未确认[\s\S]*· B.*签到成功/);
+    }
+  },
+  "B alone can run": async () => {
+    const r = await run({initial: {[B]: b}, responses: [signed]});
+    assert.match(r.text, /· A.*未授权[\s\S]*· B.*签到成功/);
+    assert.equal(r.calls[0].headers.Cookie, b);
+  },
+  "same stored token is never run twice": async () => {
+    const r = await run({initial: {[A]: a, [B]: a.replace("same", "different")}, responses: [signed]});
+    assert.match(r.text, /· B.*跳过重复会话/);
+  },
+  "enabled capture or missing config blocks mutations": async () => {
+    for (const argument of [{capture: true}, {}, "invalid"]) {
+      const r = await run({initial: {[A]: a}, argument});
+      assert.match(r.text, /未运行签到/);
+    }
+  },
+  "active lease or lock write failure blocks mutations": async () => {
+    const busy = await run({initial: {[A]: a, [LOCK]: String(Date.now() + 60000)}});
+    assert.match(busy.text, /已有任务/);
+    const failed = await run({initial: {[A]: a}, failWrite: LOCK});
+    assert.match(failed.text, /未运行签到/);
+  },
+  "refuse unsafe award path and never echo session from response": async () => {
+    const unsafe = await run({initial: {[A]: a}, responses: [canClaim("../wrong")]});
+    assert.match(unsafe.text, /奖品标识异常/);
+    const hidden = await run({initial: {[A]: a}, responses: [canClaim("forA"), claimed("fake-secret-a")]});
+    assert.match(hidden.text, /签到\+领奖成功/);
+  }
+};
+(async () => {
+  for (const [name, test] of Object.entries(tests)) {
+    await test();
+    console.log("PASS:", name);
+  }
+  console.log(Object.keys(tests).length + " cases passed (offline Loon simulation).");
+})().catch(e => { console.error(e); process.exitCode = 1; });
