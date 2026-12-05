@@ -1,7 +1,7 @@
 // Loon dual-account candidate, based on Curtinp118 cmcc.js.
 (function () {
   "use strict";
-  const VERSION = "2.1.0-beta.3";
+  const VERSION = "2.1.0-beta.4";
   const HOST = "wx.10086.cn";
   const BASE = "https://" + HOST + "/qwhdhub/api/mark/mark31";
   const REFERER = "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000109876";
@@ -130,10 +130,25 @@
     const login = origin + (path.startsWith("/qwhdsso/") ? path : "/qwhdsso" + path);
     const ssoCookies = serialize(cookiePairs(start.headers));
     const loginWith = async (jwt, ticket) => {
-      const r = await exchangeHttp("post", login, {...auth.params, jwtToken: jwt, token: ticket}, ssoCookies);
-      if (r.status !== 200) throw new Error("login http");
-      const obj = JSON.parse(r.data);
-      return obj && obj.code === "SUCCESS" && obj.data ? obj.data : null;
+      let r;
+      try { r = await exchangeHttp("post", login, {...auth.params, jwtToken: jwt, token: ticket}, ssoCookies); }
+      catch (_) { log(slot, "续期诊断：登录请求未取得响应"); return null; }
+      if (r.status !== 200) {
+        log(slot, "续期诊断：登录 HTTP " + (Number.isInteger(r.status) && r.status >= 100 && r.status <= 599 ? r.status : "未知"));
+        return null;
+      }
+      let obj;
+      try { obj = JSON.parse(r.data); }
+      catch (_) { log(slot, "续期诊断：登录响应不是 JSON"); return null; }
+      if (!obj || obj.code !== "SUCCESS") {
+        log(slot, obj?.code === "LOGIN_EXPIRED" ? "续期诊断：服务端报告登录已失效" : "续期诊断：服务端未确认登录成功");
+        return null;
+      }
+      if (!validSecret(obj.data?.jwt)) {
+        log(slot, "续期诊断：登录成功但未返回可保存的续期授权");
+        return null;
+      }
+      return obj.data;
     };
     const useJwt = validSecret(auth.jwt);
     // One attempt per run; no retries after uncertain outcomes or an explicit rejection.
@@ -142,10 +157,12 @@
     if (!data || !validSecret(data.jwt)) throw new Error("renewal rejected");
     if (typeof data.url !== "string" ||
         !/^https:\/\/wx\.10086\.cn\/qwhdhub\/qwhdmark\/1021122301(?:\?[^#\s\\]+)?$/.test(data.url)) {
+      log(slot, "续期诊断：活动地址不符合预期");
       throw new Error("unexpected activity");
     }
     // Keep only the rotated JWT, not the broader App ticket, once it has been exchanged.
     if (!$persistentStore.write(JSON.stringify({params: auth.params, jwt: data.jwt, ticket: ""}), AUTH[slot])) {
+      log(slot, "续期诊断：本机存储写入失败");
       throw new Error("storage");
     }
     log(slot, "续期：换取活动会话");

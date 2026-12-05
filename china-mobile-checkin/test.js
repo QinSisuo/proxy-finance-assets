@@ -68,5 +68,17 @@ async function run({data={},args={capture:false},request,fixtures=[]}={}){
   }
   const query = await run({request:{...request,url:host+"/qwhdsso/appTokenLogin?sid="+ "x".repeat(700)},args:{captureSlot:"A"}});
   assert.match(query.notes,/续期授权已保存/);
-  console.log("15 offline cases passed");
+  assert.match(signed.logs,/服务端报告登录已失效/);
+  for (const [response, reason] of [
+    [[403,"sensitive-response"], /登录 HTTP 403/],
+    [[200,"sensitive-response"], /登录响应不是 JSON/],
+    [[200,'{"code":"sensitive-response"}'], /服务端未确认登录成功/],
+    [ok(""), /未返回可保存的续期授权/]
+  ]) {
+    const r = await run({data:{[A]:seed(a,"old")},fixtures:[start,response]});
+    assert.match(r.logs,reason);
+    assert.doesNotMatch(r.logs,/sensitive-response/);
+    assert.equal(r.store[A],seed(a,"old"));
+  }
+  console.log("19 offline cases passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});
