@@ -1,14 +1,19 @@
 // Loon dual-account candidate, based on Curtinp118 cmcc.js.
 (function () {
   "use strict";
-  const VERSION = "2.1.0-beta.2";
+  const VERSION = "2.1.0-beta.3";
   const HOST = "wx.10086.cn";
   const BASE = "https://" + HOST + "/qwhdhub/api/mark/mark31";
   const REFERER = "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000109876";
   const AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148/wkwebview leadeon/12.0.6/CMCCIT";
   const LOCK = "CMCC_Run_Until_renewal_v1";
   const args = typeof $argument === "object" && $argument || {};
-  const note = (slot, title, body) => $notification.post("中国移动" + (slot ? " · " + slot : ""), title, body);
+  const log = (slot, message) => console.log("[CMCC][" + (slot === "A" || slot === "B" ? slot : "运行") + "] " + message);
+  const note = (slot, title, body) => {
+    // Titles are fixed strings; do not mirror dynamic notification bodies.
+    log(slot, title);
+    $notification.post("中国移动" + (slot ? " · " + slot : ""), title, body);
+  };
   const read = key => $persistentStore.read(key) || "";
 
   function token(cookie) {
@@ -40,7 +45,10 @@
     if (route !== origin + "/qwhdsso/appTokenLogin" && route !== origin + "/qwhdsso/appTokenLogin/") return;
     if (String($request.method).toUpperCase() !== "POST") return;
     const slot = typeof args.captureSlot === "string" ? args.captureSlot.trim().toUpperCase() : "";
-    const fail = internal => note(slot === "A" || slot === "B" ? slot : "", "续期授权未保存", internal);
+    const fail = reason => {
+      log(slot, reason); // Only fixed diagnostic strings at call sites.
+      note(slot, "续期授权未保存", reason);
+    };
     if (slot !== "A" && slot !== "B") return fail("已命中登录请求，但授权槽不是 A 或 B。");
     if ($request.body == null || $request.body === "") return fail("已命中登录请求，但 Loon 未提供请求体。");
     if (typeof $request.body !== "string") return fail("已命中登录请求，但请求体不是文本。");
@@ -114,6 +122,7 @@
   }
 
   async function renew(slot, auth) {
+    log(slot, "续期：请求活动登录页");
     const start = await exchangeHttp("get", bootstrap);
     if (start.status !== 200) throw new Error("start");
     const path = /loginPath\s*=\s*['"]([^'"]+)['"]/.exec(start.data)?.[1];
@@ -128,6 +137,7 @@
     };
     const useJwt = validSecret(auth.jwt);
     // One attempt per run; no retries after uncertain outcomes or an explicit rejection.
+    log(slot, useJwt ? "续期：使用已保存的续期授权" : "续期：使用首次授权");
     const data = useJwt ? await loginWith(auth.jwt, "") : await loginWith(null, auth.ticket);
     if (!data || !validSecret(data.jwt)) throw new Error("renewal rejected");
     if (typeof data.url !== "string" ||
@@ -138,10 +148,12 @@
     if (!$persistentStore.write(JSON.stringify({params: auth.params, jwt: data.jwt, ticket: ""}), AUTH[slot])) {
       throw new Error("storage");
     }
+    log(slot, "续期：换取活动会话");
     const page = await exchangeHttp("get", data.url);
     if (!((page.status >= 200 && page.status < 300) || page.status === 302 || page.status === 303)) throw new Error("activity http");
     const cookie = serialize(cookiePairs(page.headers));
     if (!token(cookie)) throw new Error("no activity session");
+    log(slot, "续期：活动会话已获取");
     return "QWHD_SESSION_TOKEN=" + token(cookie);
   }
 
@@ -174,6 +186,7 @@
   }
 
   async function runSlot(slot, cookie, date) {
+    log(slot, "开始签到");
     let sign;
     try {
       sign = await post("/domark", cookie, JSON.stringify({date}));
@@ -200,6 +213,7 @@
       note(slot, "✅ 签到成功", "奖品标识异常，未领取，请回 App 核对。");
       return;
     }
+    log(slot, "开始领奖");
     try {
       const award = await post("/taskAward/" + id, cookie, "{}");
       if (award.success !== true) {
@@ -258,7 +272,9 @@
     }
   }
 
-  console.log("CMCC " + VERSION);
+  const mode = typeof $request !== "undefined" ? "授权捕获" :
+    (args.checkOnly === true || args.checkOnly === "true") ? "只检查续期" : "续期并签到";
+  log("", VERSION + " | " + new Date().toISOString() + " | " + mode);
   if (typeof $request !== "undefined") {
     try { captureAuth(); }
     catch (_) { note("", "授权保存异常", "请检查 Loon 本机存储。"); }

@@ -11,7 +11,7 @@ const start=[200,"loginPath = '/appTokenLogin?sid=test'",{"Set-Cookie":"SID=mock
 const ok=(jwt,url=landing)=>[200,JSON.stringify({code:"SUCCESS",data:{jwt,url}})];
 const cookie=[302,"",{"Set-Cookie":["foo=x; Path=/","QWHD_SESSION_TOKEN=mock-cookie; Path=/"]}];
 async function run({data={},args={capture:false},request,fixtures=[]}={}){
-  const store={...data}, calls=[], notes=[];
+  const store={...data}, calls=[], notes=[], logs=[];
   let done;
   const completion=new Promise(r=>{done=r;});
   const http=method=>(opts,cb)=>{
@@ -22,14 +22,14 @@ async function run({data={},args={capture:false},request,fixtures=[]}={}){
   };
   const ctx={$argument:args,$httpClient:{get:http("get"),post:http("post")},
     $persistentStore:{read:k=>store[k],write:(v,k)=>{store[k]=v;return true;}},
-    $notification:{post:(...x)=>notes.push(x.join(" "))},console:{log:x=>notes.push(x)},setTimeout,clearTimeout,$done:done};
+    $notification:{post:(...x)=>notes.push(x.join(" "))},console:{log:x=>logs.push(x)},setTimeout,clearTimeout,$done:done};
   if(request)ctx.$request=request;
   vm.runInNewContext(source,ctx);
   await completion;
   assert.equal(calls.length,fixtures.length);
-  assert.doesNotMatch(notes.join(" "),/mock-cookie|sensitive|fffffff/);
+  assert.doesNotMatch([...notes,...logs].join(" "),/mock-cookie|sensitive|fffffff/);
   for(const c of calls){assert.equal(new URL(c.url).origin,host); assert.equal(c["auto-cookie"],false); assert.equal(c["auto-redirect"],false);}
-  return {store,calls,notes:notes.join("\n")};
+  return {store,calls,notes:notes.join("\n"),logs:logs.join("\n")};
 }
 (async()=>{
   const request={url:host+"/qwhdsso/appTokenLogin?sid=test",method:"POST",body:JSON.stringify({...a,token:"sensitive-ticket",unused:"x"})};
@@ -42,10 +42,14 @@ async function run({data={},args={capture:false},request,fixtures=[]}={}){
   assert.equal(JSON.parse(checked.calls[1].body).token,"sensitive-ticket");
   assert.equal(checked.calls[1].headers.Cookie,"SID=mock");
   assert.match(checked.notes,/只检查会话/);
+  assert.match(checked.logs,/只检查续期[\s\S]*\[A\].*活动会话已获取/);
+  assert.doesNotMatch(checked.logs,/开始签到|开始领奖|rotated-A|sid=test/);
   const signed=await run({data:{[A]:seed(a,"old-A"),[B]:seed(b,"old-B")},fixtures:[start,[200,'{"code":"LOGIN_EXPIRED"}'],start,ok("rotated-B"),cookie,[200,'{"success":true,"data":{"taskAwardChance":[{"id":"prize"}]}}'],[200,'{"success":true}']]});
   assert.deepEqual(JSON.parse(signed.store[A]),JSON.parse(seed(a,"old-A")));
   assert.deepEqual(JSON.parse(signed.store[B]),JSON.parse(seed(b,"rotated-B")));
   assert.match(signed.notes,/· A.*续期未确认[\s\S]*· B.*签到\+领奖成功/);
+  assert.match(signed.logs,/\[A\].*续期未确认[\s\S]*\[B\].*开始领奖/);
+  assert.doesNotMatch(signed.logs,/old-A|old-B|rotated-B|prize/);
   assert.equal(signed.calls[5].headers.Cookie,"QWHD_SESSION_TOKEN=mock-cookie");
   for(const fixtures of [[[200,"loginPath = '//other.example/appTokenLogin'"]],[start,ok("x","https://other.example/")],[start,ok("x"),[200,"",{}]],[start,ok("x"),[307,"",{Location:"https://other.example/"}]]]){
     const r=await run({data:{[A]:seed(a,"old")},fixtures}); assert.match(r.notes,/续期未确认/);
