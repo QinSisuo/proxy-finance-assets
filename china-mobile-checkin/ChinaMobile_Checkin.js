@@ -1,13 +1,12 @@
 // Loon dual-account candidate, based on Curtinp118 cmcc.js.
 (function () {
   "use strict";
-  const VERSION = "2.0.0-beta.1";
+  const VERSION = "2.1.0-beta.1";
   const HOST = "wx.10086.cn";
   const BASE = "https://" + HOST + "/qwhdhub/api/mark/mark31";
   const REFERER = "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000109876";
   const AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148/wkwebview leadeon/12.0.6/CMCCIT";
-  const KEYS = {A: "CMCC_Cookie", B: "CMCC_Cookie_B_v2"};
-  const LOCK = "CMCC_Run_Until_v2";
+  const LOCK = "CMCC_Run_Until_renewal_v1";
   const args = typeof $argument === "object" && $argument || {};
   const note = (slot, title, body) => $notification.post("中国移动" + (slot ? " · " + slot : ""), title, body);
   const read = key => $persistentStore.read(key) || "";
@@ -18,25 +17,127 @@
     return matches.length === 1 && matches[0][1] !== '""' ? matches[0][1] : "";
   }
 
-  function capture() {
-    if (!/^https:\/\/wx\.10086\.cn\/qwhdhub\/(?![^?#]*\/(?:domark|taskAward)(?:[/?#]|$))/.test($request.url || "")) return;
+  // Account authorization is captured only from an explicit in-App sign-in.
+  const AUTH = {A: "CMCC_SSO_A_v1", B: "CMCC_SSO_B_v1"};
+  const origin = "https://" + HOST;
+  const bootstrap = origin + "/qwhdsso/login?dlwmh=true&actUrl=" + encodeURIComponent(REFERER);
+  const loginPath = /^\/(?:qwhdsso\/)?appTokenLogin(?:[/?][A-Za-z0-9_~.%=&+/-]{1,600})?$/;
+
+  function validSecret(value) {
+    return typeof value === "string" && value.length > 0 && value.length < 12000 && !/[\x00-\x1f\x7f]/.test(value);
+  }
+
+  function savedAuth(slot) {
+    try {
+      const a = JSON.parse(read(AUTH[slot]));
+      return a && a.params && (validSecret(a.jwt) || validSecret(a.ticket)) ? a : null;
+    } catch (_) { return null; }
+  }
+
+  function captureAuth() {
     const slot = typeof args.captureSlot === "string" ? args.captureSlot.trim().toUpperCase() : "";
     if (slot !== "A" && slot !== "B") return;
-    const headers = $request.headers || {};
-    const key = Object.keys(headers).find(k => k.toLowerCase() === "cookie");
-    const cookie = headers[key];
-    const id = token(cookie);
-    if (!id) return;
-    if (id === token(read(KEYS[slot === "A" ? "B" : "A"]))) {
-      note(slot, "未保存", "这份登录状态已在另一槽，请确认 App 已切到目标号码。");
+    const path = ($request.url || "").slice(origin.length);
+    if (!(($request.url || "").startsWith(origin + "/qwhdsso/")) ||
+        $request.method !== "POST" || !loginPath.test(path)) return;
+    let body;
+    try { body = JSON.parse($request.body); } catch (_) { return; }
+    if (!body || !/^[0-9a-f]{8,12}$/i.test(String(body.userCheckId))) return;
+    const params = {};
+    for (const key of ["provinceCode", "cityCode", "userCheckId", "carrierOperator", "appVersionCode"]) {
+      const value = body[key];
+      if (value == null && (key === "carrierOperator" || key === "appVersionCode")) continue;
+      if (!["string", "number"].includes(typeof value) || !/^[A-Za-z0-9_.-]{1,24}$/.test(String(value))) return;
+      params[key] = value;
+    }
+    params.userCheckId = String(params.userCheckId).toLowerCase();
+    const previous = savedAuth(slot);
+    const other = savedAuth(slot === "A" ? "B" : "A");
+    const ticket = validSecret(body.token) ? body.token : "";
+    const jwt = validSecret(body.jwtToken) ? body.jwtToken : "";
+    if (!ticket && !jwt) return;
+    if (other && (other.params.userCheckId === params.userCheckId ||
+        (ticket && ticket === other.ticket) || (jwt && jwt === other.jwt))) {
+      note(slot, "未保存续期授权", "这份授权已在另一槽，请核对当前号码。");
       return;
     }
-    if (cookie.trim() === read(KEYS[slot])) return;
-    if ($persistentStore.write(cookie.trim(), KEYS[slot])) {
-      note(slot, "✅ 登录状态已保存", "请关闭捕获，再切换号码。");
-    } else {
-      note(slot, "保存失败", "Loon 未能写入本机存储。");
+    const same = previous && previous.params.userCheckId === params.userCheckId;
+    const auth = {params, ticket: ticket || (same && previous.ticket) || "", jwt: jwt || (!ticket && same && previous.jwt) || ""};
+    const value = JSON.stringify(auth);
+    if (read(AUTH[slot]) === value) return;
+    if ($persistentStore.write(value, AUTH[slot])) note(slot, "续期授权已保存", "请关闭捕获，再运行续期检查。");
+    else note(slot, "续期授权未保存", "Loon 本机存储不可写。");
+  }
+
+  function exchangeHttp(method, url, body, cookie = "") {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timeout")), 12000);
+      const headers = {"User-Agent": AGENT, "Accept-Language": "zh-CN,zh-Hans;q=0.9"};
+      if (body !== undefined) headers["Content-Type"] = "application/json";
+      if (cookie) headers.Cookie = cookie;
+      const options = {url, headers, timeout: 10000, "auto-redirect": false, "auto-cookie": false};
+      if (body !== undefined) options.body = JSON.stringify(body);
+      try {
+        $httpClient[method](options, (err, response, data) => {
+          clearTimeout(timer);
+          if (err || !response || typeof data !== "string") return reject(new Error("http"));
+          resolve({status: Number(response.status ?? response.statusCode), headers: response.headers || {}, data});
+        });
+      } catch (error) {
+        clearTimeout(timer);
+        reject(error);
+      }
+    });
+  }
+
+  function cookiePairs(headers) {
+    const key = Object.keys(headers).find(k => k.toLowerCase() === "set-cookie");
+    const values = [headers[key]].flat();
+    const pairs = new Map();
+    for (const line of values) {
+      if (typeof line !== "string") continue;
+      for (const part of line.split(/,(?=\s*[^=,;\s]+=)/)) {
+        const match = /^\s*([A-Za-z0-9_-]+)=([^;\r\n]*)/.exec(part);
+        if (match && validSecret(match[2])) pairs.set(match[1], match[2]);
+      }
     }
+    return pairs;
+  }
+
+  function serialize(pairs) {
+    return [...pairs].map(([key, value]) => key + "=" + value).join("; ");
+  }
+
+  async function renew(slot, auth) {
+    const start = await exchangeHttp("get", bootstrap);
+    if (start.status !== 200) throw new Error("start");
+    const path = /loginPath\s*=\s*['"]([^'"]+)['"]/.exec(start.data)?.[1];
+    if (!path || !loginPath.test(path)) throw new Error("path");
+    const login = origin + (path.startsWith("/qwhdsso/") ? path : "/qwhdsso" + path);
+    const ssoCookies = serialize(cookiePairs(start.headers));
+    const loginWith = async (jwt, ticket) => {
+      const r = await exchangeHttp("post", login, {...auth.params, jwtToken: jwt, token: ticket}, ssoCookies);
+      if (r.status !== 200) throw new Error("login http");
+      const obj = JSON.parse(r.data);
+      return obj && obj.code === "SUCCESS" && obj.data ? obj.data : null;
+    };
+    const useJwt = validSecret(auth.jwt);
+    // One attempt per run; no retries after uncertain outcomes or an explicit rejection.
+    const data = useJwt ? await loginWith(auth.jwt, "") : await loginWith(null, auth.ticket);
+    if (!data || !validSecret(data.jwt)) throw new Error("renewal rejected");
+    if (typeof data.url !== "string" ||
+        !/^https:\/\/wx\.10086\.cn\/qwhdhub\/qwhdmark\/1021122301(?:\?[^#\s\\]+)?$/.test(data.url)) {
+      throw new Error("unexpected activity");
+    }
+    // Keep only the rotated JWT, not the broader App ticket, once it has been exchanged.
+    if (!$persistentStore.write(JSON.stringify({params: auth.params, jwt: data.jwt, ticket: ""}), AUTH[slot])) {
+      throw new Error("storage");
+    }
+    const page = await exchangeHttp("get", data.url);
+    if (!((page.status >= 200 && page.status < 300) || page.status === 302 || page.status === 303)) throw new Error("activity http");
+    const cookie = serialize(cookiePairs(page.headers));
+    if (!token(cookie)) throw new Error("no activity session");
+    return "QWHD_SESSION_TOKEN=" + token(cookie);
   }
 
   function post(path, cookie, body) {
@@ -44,7 +145,7 @@
       const timer = setTimeout(() => reject(new Error("timeout")), 18000);
       try {
         $httpClient.post({
-          url: BASE + path, body,
+          url: BASE + path, body, "auto-redirect": false, "auto-cookie": false,
           headers: {
             Host: HOST, Accept: "*/*", "Content-Type": "application/json;charset=UTF-8",
             Origin: "https://" + HOST, Referer: REFERER, "login-check": "1",
@@ -120,22 +221,33 @@
       note("", "已有任务在运行", "请勿同时手动和定时运行。");
       return;
     }
-    if (!$persistentStore.write(String(now.getTime() + 120000), LOCK)) {
+    if (!$persistentStore.write(String(now.getTime() + 180000), LOCK)) {
       note("", "未运行签到", "Loon 未能写入本机运行标记。");
       return;
     }
     try {
-      const a = read(KEYS.A);
-      const b = read(KEYS.B);
       const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, "0")).join("");
-      if (token(a)) await runSlot("A", a, date);
-      else note("A", "未授权", "请捕获 A 槽的登录状态。");
-      if (!token(b)) return;
-      if (token(a) === token(b)) {
-        note("B", "跳过重复会话", "两个槽的会话相同，请重新授权 B。");
-        return;
+      const accounts = ["A", "B"].map(slot => [slot, savedAuth(slot)]);
+      const seen = new Set();
+      for (const [slot, auth] of accounts) {
+        if (!auth) {
+          if (slot === "A") note(slot, "未配置续期授权", "请先完成本机授权；旧活动 Cookie 不用于续期。");
+          continue;
+        }
+        if (seen.has(auth.params.userCheckId)) {
+          note(slot, "跳过重复账号", "请重新核对槽位。");
+          continue;
+        }
+        seen.add(auth.params.userCheckId);
+        let cookie;
+        try { cookie = await renew(slot, auth); }
+        catch (_) {
+          note(slot, "续期未确认", "未签到、未重试。若再次失败，请在 App 内重新授权。");
+          continue;
+        }
+        if (args.checkOnly === true || args.checkOnly === "true") note(slot, "✅ 活动会话续期成功", "只检查会话，未签到或领奖。");
+        else await runSlot(slot, cookie, date);
       }
-      await runSlot("B", b, date);
     } finally {
       $persistentStore.write("", LOCK);
     }
@@ -143,7 +255,7 @@
 
   console.log("CMCC " + VERSION);
   if (typeof $request !== "undefined") {
-    try { capture(); }
+    try { captureAuth(); }
     catch (_) { note("", "授权保存异常", "请检查 Loon 本机存储。"); }
     finally { $done({}); }
   } else {
