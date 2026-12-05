@@ -88,5 +88,13 @@ async function run({data={},args={capture:false},request,fixtures=[]}={}){
   const noFallback = await run({data:{[A]:seed(a,"old","sensitive-ticket")},
     fixtures:[start,[200,'{"code":"CHALLENGE_REQUIRED"}']]});
   assert.doesNotMatch(noFallback.logs,/使用本机首次授权登录一次/);
-  console.log("21 offline cases passed");
+  const saved = seed(a,"old","sensitive-ticket");
+  const probe = await run({data:{[A]:saved,[B]:seed(b,"old-B")},args:{capture:false,ticketCheck:true},
+    fixtures:[start,ok("new"),cookie]});
+  assert.equal(probe.store[A],saved);
+  assert.equal(JSON.parse(probe.calls[1].body).jwtToken,null);
+  assert.equal(JSON.parse(probe.calls[1].body).token,"sensitive-ticket");
+  assert.doesNotMatch(probe.logs,/开始签到|开始领奖|\[B\]/);
+  assert.match((await run({data:{[A]:seed(a,"old")},args:{capture:false,ticketCheck:true}})).logs,/没有初始授权可对照/);
+  console.log("23 offline cases passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});

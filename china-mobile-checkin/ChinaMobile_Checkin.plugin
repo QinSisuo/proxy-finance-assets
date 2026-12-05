@@ -1,5 +1,5 @@
 #!name=中国移动·签到有礼（双号续期候选）
-#!desc=版本 2.1.0-beta.5｜两个号码分别授权，顺序签到领奖。默认关闭捕获和定时。
+#!desc=版本 2.1.0-beta.6｜两个号码分别授权，顺序签到领奖。默认关闭捕获和定时。
 #!author=Curtinp118[https://github.com/curtinp118], QinSisuo
 #!homepage=https://github.com/QinSisuo/proxy-finance-assets/tree/china-mobile-checkin-renewal/china-mobile-checkin
 #!loon_version=3.5.1(983)
@@ -13,10 +13,12 @@ schedule=input,"35 8 * * *",tag=签到时间,desc=设备本地时间，默认每
 
 checkOnly=switch,true,tag=手动只检查续期,desc=保持开启时手动运行不签到
 
+ticketCheck=switch,false,tag=A 槽初始授权对照,desc=仅手动运行；只检查 A 不签到或领奖
+
 [Script]
-request if ${url} ~= /^https:\/\/wx\.10086\.cn\/qwhdsso\/appTokenLogin\/?(?:\?|$)/ && ${request.method} == "POST" then script("https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/china-mobile-checkin-renewal/china-mobile-checkin/ChinaMobile_Checkin.js?v=2.1.0-beta.5", {${captureSlot}}) with enable=${capture}, tag="移动双号续期授权", requires_body=true, timeout=10
-generic then script("https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/china-mobile-checkin-renewal/china-mobile-checkin/ChinaMobile_Checkin.js?v=2.1.0-beta.5", {${capture}, ${checkOnly}}) with tag="移动双号手动运行", timeout=210
-cron ${schedule} then script("https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/china-mobile-checkin-renewal/china-mobile-checkin/ChinaMobile_Checkin.js?v=2.1.0-beta.5", {${capture}}) with enable=${daily}, tag="移动双号定时签到与领奖", timeout=210
+request if ${url} ~= /^https:\/\/wx\.10086\.cn\/qwhdsso\/appTokenLogin\/?(?:\?|$)/ && ${request.method} == "POST" then script("https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/china-mobile-checkin-renewal/china-mobile-checkin/ChinaMobile_Checkin.js?v=2.1.0-beta.6", {${captureSlot}}) with enable=${capture}, tag="移动双号续期授权", requires_body=true, timeout=10
+generic then script("https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/china-mobile-checkin-renewal/china-mobile-checkin/ChinaMobile_Checkin.js?v=2.1.0-beta.6", {${capture}, ${checkOnly}, ${ticketCheck}}) with tag="移动双号手动运行", timeout=210
+cron ${schedule} then script("https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/china-mobile-checkin-renewal/china-mobile-checkin/ChinaMobile_Checkin.js?v=2.1.0-beta.6", {${capture}}) with enable=${daily}, tag="移动双号定时签到与领奖", timeout=210
 
 [MITM]
 hostname=wx.10086.cn

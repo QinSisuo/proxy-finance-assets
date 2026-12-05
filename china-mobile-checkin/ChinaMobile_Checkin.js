@@ -1,7 +1,7 @@
 // Loon dual-account candidate, based on Curtinp118 cmcc.js.
 (function () {
   "use strict";
-  const VERSION = "2.1.0-beta.5";
+  const VERSION = "2.1.0-beta.6";
   const HOST = "wx.10086.cn";
   const BASE = "https://" + HOST + "/qwhdhub/api/mark/mark31";
   const REFERER = "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000109876";
@@ -121,7 +121,7 @@
     return [...pairs].map(([key, value]) => key + "=" + value).join("; ");
   }
 
-  async function renew(slot, auth) {
+  async function renew(slot, auth, ticketCheck = false) {
     log(slot, "续期：请求活动登录页");
     const loginWith = async (jwt, ticket) => {
       const start = await exchangeHttp("get", bootstrap);
@@ -150,8 +150,8 @@
       }
       return obj.data;
     };
-    const useJwt = validSecret(auth.jwt);
-    log(slot, useJwt ? "续期：使用已保存的续期授权" : "续期：使用首次授权");
+    const useJwt = !ticketCheck && validSecret(auth.jwt);
+    log(slot, ticketCheck ? "对照：只尝试本机初始授权" : useJwt ? "续期：使用已保存的续期授权" : "续期：使用首次授权");
     let data = useJwt ? await loginWith(auth.jwt, "") : await loginWith(null, auth.ticket);
     if (useJwt && data?.expired && validSecret(auth.ticket)) {
       log(slot, "续期：收到明确过期结果，使用本机首次授权登录一次");
@@ -164,7 +164,7 @@
       throw new Error("unexpected activity");
     }
     // Keep the original authorization scoped to this account for explicit-expiry fallback.
-    if (!$persistentStore.write(JSON.stringify({params: auth.params, jwt: data.jwt, ticket: auth.ticket || ""}), AUTH[slot])) {
+    if (!ticketCheck && !$persistentStore.write(JSON.stringify({params: auth.params, jwt: data.jwt, ticket: auth.ticket || ""}), AUTH[slot])) {
       log(slot, "续期诊断：本机存储写入失败");
       throw new Error("storage");
     }
@@ -249,6 +249,7 @@
     }
   }
 
+  const ticketCheck = args.ticketCheck === true || args.ticketCheck === "true";
   async function run() {
     // Require an explicit capture-off argument so a misconfigured task fails closed.
     if (args.capture !== false && args.capture !== "false") {
@@ -266,7 +267,7 @@
     }
     try {
       const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, "0")).join("");
-      const accounts = ["A", "B"].map(slot => [slot, savedAuth(slot)]);
+      const accounts = (ticketCheck ? ["A"] : ["A", "B"]).map(slot => [slot, savedAuth(slot)]);
       const seen = new Set();
       for (const [slot, auth] of accounts) {
         if (!auth) {
@@ -278,13 +279,17 @@
           continue;
         }
         seen.add(auth.params.userCheckId);
+        if (ticketCheck && !validSecret(auth.ticket)) {
+          note(slot, "没有初始授权可对照", "未发出登录请求；请勿反复运行。");
+          continue;
+        }
         let cookie;
-        try { cookie = await renew(slot, auth); }
+        try { cookie = await renew(slot, auth, ticketCheck); }
         catch (_) {
           note(slot, "续期未确认", "未签到、未重试。若再次失败，请在 App 内重新授权。");
           continue;
         }
-        if (args.checkOnly === true || args.checkOnly === "true") note(slot, "✅ 活动会话续期成功", "只检查会话，未签到或领奖。");
+        if (ticketCheck || args.checkOnly === true || args.checkOnly === "true") note(slot, "✅ 活动会话续期成功", "只检查会话，未签到或领奖。");
         else await runSlot(slot, cookie, date);
       }
     } finally {
@@ -293,7 +298,7 @@
   }
 
   const mode = typeof $request !== "undefined" ? "授权捕获" :
-    (args.checkOnly === true || args.checkOnly === "true") ? "只检查续期" : "续期并签到";
+    ticketCheck ? "A 槽初始授权对照" : (args.checkOnly === true || args.checkOnly === "true") ? "只检查续期" : "续期并签到";
   log("", VERSION + " | " + new Date().toISOString() + " | " + mode);
   if (typeof $request !== "undefined") {
     try { captureAuth(); }
