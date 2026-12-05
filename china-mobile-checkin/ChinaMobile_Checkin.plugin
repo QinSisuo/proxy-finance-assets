@@ -14,9 +14,9 @@ schedule=input,"35 8 * * *",tag=签到时间,desc=设备本地时间，默认每
 checkOnly=switch,true,tag=手动只检查续期,desc=保持开启时手动运行不签到
 
 [Script]
-request if ${url} ~= /^https:\/\/wx\.10086\.cn\/qwhdsso\/appTokenLogin\/?(?:\?|$)/ && ${request.method} == "POST" then script("https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/china-mobile-checkin-renewal/china-mobile-checkin/ChinaMobile_Checkin.js?v=2.1.0-beta.4", {${captureSlot}}) with enable=${capture}, tag="移动双号续期授权", requires_body=true, timeout=10
-generic then script("https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/china-mobile-checkin-renewal/china-mobile-checkin/ChinaMobile_Checkin.js?v=2.1.0-beta.4", {${capture}, ${checkOnly}}) with tag="移动双号手动运行", timeout=165
-cron ${schedule} then script("https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/china-mobile-checkin-renewal/china-mobile-checkin/ChinaMobile_Checkin.js?v=2.1.0-beta.4", {${capture}}) with enable=${daily}, tag="移动双号定时签到与领奖", timeout=165
+request if ${url} ~= /^https:\/\/wx\.10086\.cn\/qwhdsso\/appTokenLogin\/?(?:\?|$)/ && ${request.method} == "POST" then script("https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/china-mobile-checkin-renewal/china-mobile-checkin/ChinaMobile_Checkin.js?v=2.1.0-beta.5", {${captureSlot}}) with enable=${capture}, tag="移动双号续期授权", requires_body=true, timeout=10
+generic then script("https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/china-mobile-checkin-renewal/china-mobile-checkin/ChinaMobile_Checkin.js?v=2.1.0-beta.5", {${capture}, ${checkOnly}}) with tag="移动双号手动运行", timeout=210
+cron ${schedule} then script("https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/china-mobile-checkin-renewal/china-mobile-checkin/ChinaMobile_Checkin.js?v=2.1.0-beta.5", {${capture}}) with enable=${daily}, tag="移动双号定时签到与领奖", timeout=210
 
 [MITM]
 hostname=wx.10086.cn

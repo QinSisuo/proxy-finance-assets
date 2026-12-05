@@ -1,7 +1,7 @@
 // Loon dual-account candidate, based on Curtinp118 cmcc.js.
 (function () {
   "use strict";
-  const VERSION = "2.1.0-beta.4";
+  const VERSION = "2.1.0-beta.5";
   const HOST = "wx.10086.cn";
   const BASE = "https://" + HOST + "/qwhdhub/api/mark/mark31";
   const REFERER = "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000109876";
@@ -123,13 +123,13 @@
 
   async function renew(slot, auth) {
     log(slot, "续期：请求活动登录页");
-    const start = await exchangeHttp("get", bootstrap);
-    if (start.status !== 200) throw new Error("start");
-    const path = /loginPath\s*=\s*['"]([^'"]+)['"]/.exec(start.data)?.[1];
-    if (!path || !loginPath.test(path)) throw new Error("path");
-    const login = origin + (path.startsWith("/qwhdsso/") ? path : "/qwhdsso" + path);
-    const ssoCookies = serialize(cookiePairs(start.headers));
     const loginWith = async (jwt, ticket) => {
+      const start = await exchangeHttp("get", bootstrap);
+      if (start.status !== 200) throw new Error("start");
+      const path = /loginPath\s*=\s*['"]([^'"]+)['"]/.exec(start.data)?.[1];
+      if (!path || !loginPath.test(path)) throw new Error("path");
+      const login = origin + (path.startsWith("/qwhdsso/") ? path : "/qwhdsso" + path);
+      const ssoCookies = serialize(cookiePairs(start.headers));
       let r;
       try { r = await exchangeHttp("post", login, {...auth.params, jwtToken: jwt, token: ticket}, ssoCookies); }
       catch (_) { log(slot, "续期诊断：登录请求未取得响应"); return null; }
@@ -142,7 +142,7 @@
       catch (_) { log(slot, "续期诊断：登录响应不是 JSON"); return null; }
       if (!obj || obj.code !== "SUCCESS") {
         log(slot, obj?.code === "LOGIN_EXPIRED" ? "续期诊断：服务端报告登录已失效" : "续期诊断：服务端未确认登录成功");
-        return null;
+        return obj?.code === "LOGIN_EXPIRED" ? {expired: true} : null;
       }
       if (!validSecret(obj.data?.jwt)) {
         log(slot, "续期诊断：登录成功但未返回可保存的续期授权");
@@ -151,17 +151,20 @@
       return obj.data;
     };
     const useJwt = validSecret(auth.jwt);
-    // One attempt per run; no retries after uncertain outcomes or an explicit rejection.
     log(slot, useJwt ? "续期：使用已保存的续期授权" : "续期：使用首次授权");
-    const data = useJwt ? await loginWith(auth.jwt, "") : await loginWith(null, auth.ticket);
+    let data = useJwt ? await loginWith(auth.jwt, "") : await loginWith(null, auth.ticket);
+    if (useJwt && data?.expired && validSecret(auth.ticket)) {
+      log(slot, "续期：收到明确过期结果，使用本机首次授权登录一次");
+      data = await loginWith(null, auth.ticket);
+    }
     if (!data || !validSecret(data.jwt)) throw new Error("renewal rejected");
     if (typeof data.url !== "string" ||
         !/^https:\/\/wx\.10086\.cn\/qwhdhub\/qwhdmark\/1021122301(?:\?[^#\s\\]+)?$/.test(data.url)) {
       log(slot, "续期诊断：活动地址不符合预期");
       throw new Error("unexpected activity");
     }
-    // Keep only the rotated JWT, not the broader App ticket, once it has been exchanged.
-    if (!$persistentStore.write(JSON.stringify({params: auth.params, jwt: data.jwt, ticket: ""}), AUTH[slot])) {
+    // Keep the original authorization scoped to this account for explicit-expiry fallback.
+    if (!$persistentStore.write(JSON.stringify({params: auth.params, jwt: data.jwt, ticket: auth.ticket || ""}), AUTH[slot])) {
       log(slot, "续期诊断：本机存储写入失败");
       throw new Error("storage");
     }
@@ -257,7 +260,7 @@
       note("", "已有任务在运行", "请勿同时手动和定时运行。");
       return;
     }
-    if (!$persistentStore.write(String(now.getTime() + 180000), LOCK)) {
+    if (!$persistentStore.write(String(now.getTime() + 230000), LOCK)) {
       note("", "未运行签到", "Loon 未能写入本机运行标记。");
       return;
     }

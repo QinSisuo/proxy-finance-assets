@@ -38,7 +38,7 @@ async function run({data={},args={capture:false},request,fixtures=[]}={}){
   const duplicate=await run({data:captured.store,request,args:{captureSlot:"B"}});
   assert.equal(duplicate.store[B],undefined);
   const checked=await run({data:captured.store,args:{capture:false,checkOnly:true},fixtures:[start,ok("rotated-A"),cookie]});
-  assert.deepEqual(JSON.parse(checked.store[A]),JSON.parse(seed(a,"rotated-A")));
+  assert.deepEqual(JSON.parse(checked.store[A]),JSON.parse(seed(a,"rotated-A","sensitive-ticket")));
   assert.equal(JSON.parse(checked.calls[1].body).token,"sensitive-ticket");
   assert.equal(checked.calls[1].headers.Cookie,"SID=mock");
   assert.match(checked.notes,/只检查会话/);
@@ -80,5 +80,13 @@ async function run({data={},args={capture:false},request,fixtures=[]}={}){
     assert.doesNotMatch(r.logs,/sensitive-response/);
     assert.equal(r.store[A],seed(a,"old"));
   }
-  console.log("19 offline cases passed");
+  const backed = await run({data:{[A]:seed(a,"old","sensitive-ticket")},args:{capture:false,checkOnly:true},
+    fixtures:[start,[200,'{"code":"LOGIN_EXPIRED"}'],start,ok("new"),cookie]});
+  assert.match(backed.logs,/使用本机首次授权登录一次/);
+  assert.equal(JSON.parse(backed.calls[3].body).token,"sensitive-ticket");
+  assert.equal(backed.store[A],seed(a,"new","sensitive-ticket"));
+  const noFallback = await run({data:{[A]:seed(a,"old","sensitive-ticket")},
+    fixtures:[start,[200,'{"code":"CHALLENGE_REQUIRED"}']]});
+  assert.doesNotMatch(noFallback.logs,/使用本机首次授权登录一次/);
+  console.log("21 offline cases passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});
