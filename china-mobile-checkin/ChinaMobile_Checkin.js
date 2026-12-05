@@ -1,7 +1,7 @@
 // Loon dual-account candidate, based on Curtinp118 cmcc.js.
 (function () {
   "use strict";
-  const VERSION = "2.1.0-beta.1";
+  const VERSION = "2.1.0-beta.2";
   const HOST = "wx.10086.cn";
   const BASE = "https://" + HOST + "/qwhdhub/api/mark/mark31";
   const REFERER = "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000109876";
@@ -35,19 +35,24 @@
   }
 
   function captureAuth() {
+    const url = typeof $request.url === "string" ? $request.url : "";
+    const route = url.split("?")[0];
+    if (route !== origin + "/qwhdsso/appTokenLogin" && route !== origin + "/qwhdsso/appTokenLogin/") return;
+    if (String($request.method).toUpperCase() !== "POST") return;
     const slot = typeof args.captureSlot === "string" ? args.captureSlot.trim().toUpperCase() : "";
-    if (slot !== "A" && slot !== "B") return;
-    const path = ($request.url || "").slice(origin.length);
-    if (!(($request.url || "").startsWith(origin + "/qwhdsso/")) ||
-        $request.method !== "POST" || !loginPath.test(path)) return;
+    const fail = internal => note(slot === "A" || slot === "B" ? slot : "", "续期授权未保存", internal);
+    if (slot !== "A" && slot !== "B") return fail("已命中登录请求，但授权槽不是 A 或 B。");
+    if ($request.body == null || $request.body === "") return fail("已命中登录请求，但 Loon 未提供请求体。");
+    if (typeof $request.body !== "string") return fail("已命中登录请求，但请求体不是文本。");
     let body;
-    try { body = JSON.parse($request.body); } catch (_) { return; }
-    if (!body || !/^[0-9a-f]{8,12}$/i.test(String(body.userCheckId))) return;
+    try { body = JSON.parse($request.body); }
+    catch (_) { return fail("已命中登录请求，但请求体不是预期的 JSON。"); }
+    if (!body || !/^[0-9a-f]{8,12}$/i.test(String(body.userCheckId))) return fail("已读到 JSON，但账号字段不符合预期。");
     const params = {};
     for (const key of ["provinceCode", "cityCode", "userCheckId", "carrierOperator", "appVersionCode"]) {
       const value = body[key];
       if (value == null && (key === "carrierOperator" || key === "appVersionCode")) continue;
-      if (!["string", "number"].includes(typeof value) || !/^[A-Za-z0-9_.-]{1,24}$/.test(String(value))) return;
+      if (!["string", "number"].includes(typeof value) || !/^[A-Za-z0-9_.-]{1,24}$/.test(String(value))) return fail("已读到 JSON，但登录参数不符合预期。");
       params[key] = value;
     }
     params.userCheckId = String(params.userCheckId).toLowerCase();
@@ -55,7 +60,7 @@
     const other = savedAuth(slot === "A" ? "B" : "A");
     const ticket = validSecret(body.token) ? body.token : "";
     const jwt = validSecret(body.jwtToken) ? body.jwtToken : "";
-    if (!ticket && !jwt) return;
+    if (!ticket && !jwt) return fail("已读到 JSON，但未发现可用续期授权。");
     if (other && (other.params.userCheckId === params.userCheckId ||
         (ticket && ticket === other.ticket) || (jwt && jwt === other.jwt))) {
       note(slot, "未保存续期授权", "这份授权已在另一槽，请核对当前号码。");
@@ -64,7 +69,7 @@
     const same = previous && previous.params.userCheckId === params.userCheckId;
     const auth = {params, ticket: ticket || (same && previous.ticket) || "", jwt: jwt || (!ticket && same && previous.jwt) || ""};
     const value = JSON.stringify(auth);
-    if (read(AUTH[slot]) === value) return;
+    if (read(AUTH[slot]) === value) return note(slot, "续期授权已保存", "已有相同授权，请关闭捕获，再运行续期检查。");
     if ($persistentStore.write(value, AUTH[slot])) note(slot, "续期授权已保存", "请关闭捕获，再运行续期检查。");
     else note(slot, "续期授权未保存", "Loon 本机存储不可写。");
   }

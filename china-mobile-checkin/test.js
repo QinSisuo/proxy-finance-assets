@@ -51,5 +51,18 @@ async function run({data={},args={capture:false},request,fixtures=[]}={}){
     const r=await run({data:{[A]:seed(a,"old")},fixtures}); assert.match(r.notes,/续期未确认/);
   }
   await run({data:{[A]:seed(a,"old")},args:{capture:true}});
-  console.log("9 offline cases passed");
+  for (const [body, args, message] of [
+    [undefined,{captureSlot:"A"},/未提供请求体/],
+    ["not-json",{captureSlot:"A"},/不是预期的 JSON/],
+    [JSON.stringify({token:"sensitive-ticket"}),{captureSlot:"A"},/账号字段不符合预期/],
+    [JSON.stringify(a),{captureSlot:"A"},/未发现可用续期授权/],
+    [request.body,{},/授权槽不是 A 或 B/]
+  ]) {
+    const state = await run({request:{...request, body},args});
+    assert.match(state.notes,message);
+    assert.equal(state.store[A],undefined);
+  }
+  const query = await run({request:{...request,url:host+"/qwhdsso/appTokenLogin?sid="+ "x".repeat(700)},args:{captureSlot:"A"}});
+  assert.match(query.notes,/续期授权已保存/);
+  console.log("15 offline cases passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});
