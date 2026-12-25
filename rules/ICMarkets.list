@@ -1,0 +1,11 @@
+# NAME: IC Markets
+# AUTHOR: qinsisuo
+# RAW: https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/main/rules/ICMarkets.list
+# UPDATED: 2026-12-26 03:58:57 +0800
+# DOMAIN: 3
+# TOTAL: 3
+
+# IC Markets 官网及旧版入口
+DOMAIN,ic.com
+DOMAIN,www.ic.com
+DOMAIN,www.icmarkets.com
