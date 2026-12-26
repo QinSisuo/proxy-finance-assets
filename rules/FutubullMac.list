@@ -1,0 +1,7 @@
+# NAME: FutubullMac
+# AUTHOR: qinsisuo
+# UPDATED: 2026-12-27 03:48:08 +0800
+# PROCESS-NAME: 1
+# TOTAL: 1
+# macOS desktop client only. Place after specific domain exceptions.
+PROCESS-NAME,FTNN
