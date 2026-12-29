@@ -1,0 +1,11 @@
+# NAME: ZABank
+# AUTHOR: qinsisuo
+# RAW: https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/main/rules/ZABank.list
+# UPDATED: 2026-12-30 00:43:36 +0800
+# DOMAIN-SUFFIX: 4
+# TOTAL: 4
+
+DOMAIN-SUFFIX,zainvest.group
+DOMAIN-SUFFIX,za.group
+DOMAIN-SUFFIX,zaticdn.com
+DOMAIN-SUFFIX,zajourney.com

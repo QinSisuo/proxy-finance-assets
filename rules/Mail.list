@@ -1,0 +1,8 @@
+# NAME: Mail
+# AUTHOR: qinsisuo
+# RAW: https://raw.githubusercontent.com/QinSisuo/proxy-finance-assets/main/rules/Mail.list
+# UPDATED: 2026-12-30 00:43:36 +0800
+# DOMAIN-SUFFIX: 1
+# TOTAL: 1
+
+DOMAIN-SUFFIX,mail.com
