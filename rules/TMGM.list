@@ -1,9 +1,9 @@
 # NAME: TMGM
 # AUTHOR: qinsisuo
-# UPDATED: 2026-06-25 08:23:07 +0800
-# DOMAIN: 10
+# UPDATED: 2026-12-31 01:10:12 +0800
+# DOMAIN: 20
 # DOMAIN-SUFFIX: 26
-# TOTAL: 36
+# TOTAL: 46
 
 # —— 官方主域 / Portal —— 
 DOMAIN-SUFFIX,tmgmplatform.com
@@ -16,6 +16,12 @@ DOMAIN-SUFFIX,tmgmpartners.com
 DOMAIN-SUFFIX,tmgmprogo.com
 DOMAIN-SUFFIX,tmgm-sea.com
 DOMAIN,portal.cninvpro.com
+DOMAIN,portal.cnfinmarket.com
+DOMAIN,portal.cnfxinv.com
+DOMAIN,portal.cnfxplus.com
+DOMAIN,portal.cngldfx.com
+DOMAIN,portal.cw4nvndh62.com
+DOMAIN,ib.toxqira.com
 
 # —— 官方资源 / API ——
 DOMAIN-SUFFIX,tmgm-cdn2.com
@@ -25,9 +31,13 @@ DOMAIN,tmgm-static.oss-cn-hongkong.aliyuncs.com
 DOMAIN,tmgm-prod-resources.s3.ap-east-1.amazonaws.com
 DOMAIN,tmgm.zendesk.com
 DOMAIN,store.tm-fxzho.com
+DOMAIN,java-event-tmgm-prod.lbcrmprod.com
+DOMAIN,tmgm-cdn.oss-accelerate.aliyuncs.com
+DOMAIN,tmgm-crm-prod-s3-api-resources-832511099155.s3.ap-southeast-1.amazonaws.com
 
 # —— 实时行情 ——
 DOMAIN,quotes.tmx-api.com
+DOMAIN,live-price.tmgm-dev.com
 
 # —— App 核心 H5 / API / 资源 —— 
 DOMAIN-SUFFIX,tasquidverse.com
